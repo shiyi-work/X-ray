@@ -9733,7 +9733,7 @@ sh "$d/run" "$d/test_nine.py" tests/recovery/test_revocation_never_reactivates.p
 - `actor`: `Codex /root`
 - `event_type`: `modify`
 - `path_scope`: `.github/workflows/ci.yml`、`docs/progress.md`、`docs/project-ledger.md`
-- `operation`: 将 Python 与 Vue source checks 的 runner 路由到组织云 x64 runner。只有 `shiyi-log` 在默认分支 push 或默认分支手动运行时使用 `self-hosted/Linux/X64/cloud/lightsail`，public PR 与其他事件回退 `ubuntu-24.04`。
+- `operation`: 将 Python 与 Vue source checks 的 runner 路由到组织云 x64 runner。只有 `shiyi-log` 在默认分支手动运行时使用 `self-hosted/Linux/X64/cloud/lightsail`，public PR 与其他事件回退 `ubuntu-24.04`。
 - `reason`: 用户要求把可直接迁移的 workflow 切到两台云服务器，并保持 public PR 使用 GitHub-hosted。
 - `command_or_tool`: 文本修改；Ruby YAML safe parse；`actionlint`；`git diff --check`；gitleaks。
 - `result`: YAML、actionlint 和 diff 静态检查通过；未运行 GitHub Actions、pytest、前端测试或服务。
