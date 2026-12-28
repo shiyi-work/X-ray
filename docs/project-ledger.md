@@ -9936,3 +9936,8 @@ sh "$d/run" "$d/test_nine.py" tests/recovery/test_revocation_never_reactivates.p
 - 功能分支提交和推送为 0。组织 PR #11 首版 7ceb63a 的 Python 和 Vue 检查通过。新增并回读独立主线规则 30718586（0），严格要求 GitHub Actions 的两项源码检查，同时保留原有 PR、讨论解决、禁止强推删除及 PR Agent 规则。回退时须通过修正 PR 保持必需检查名可用。
 - 读取首轮独立审查和 PR Agent 五条意见。发布写入移至 docs/workflow-templates/release.yml，活动 release.yml 只有只读预检。写入模板跨版本串行，发布前复查最新版本，补跑核对两端最新版本，草稿预检验证归档。同步改为识别完整中性报告。更新操作说明和契约测试，项目禁用发布规则不变。
 - 对修正前行为，临时 Python 3.13 运行 pytest 新契约 4 失败、62 通过（1），发布用例两轮 unittest 均为 1。修正后同环境模拟 Actions 的 pytest 68 项、发布 unittest 26 项、CI 范围 pytest 90 项均为 0。actionlint 三个活动文件和非活动模板、源码边界、验收矩阵、compileall、两次离线锁检查及三份锁比对均为 0。末次 git status --short --branch 仅列任务文件，git diff --check、暂存差异核对和相对组织主线的 gitleaks stdin --redact=100 均为 0。无依赖、许可或应用变化。后续审查、合并和同步以 PR 及运行日志为准。
+
+### 2026-12-29T00:27:06+08:00 · X-ray V2.0 / 04 同步调用入口复核
+
+- git commit、push 和 PR 正文更新成功。8b1a1ac 经独立复审通过，五个讨论解决。查询讨论时初次 GraphQL 括号错误（1），更正后读回成功（0）。PR Agent 要求明确可复用工作流入口。按 GitHub 调用方上下文核对工作流路径，保留主线推送和指定维护者手动入口，限定受保护的组织主线，显式覆盖获准发布流程的手动或工作流调用。发布模板仍未启用。
+- 先增 9 个契约用例，GITHUB_ACTIONS=true 的 pytest 初测 9 失败、68 通过（1），修正后 77 项通过（0）。最终 CI 范围 99 项通过（0）。actionlint、源码边界、验收矩阵、隔离编译、离线锁和锁文件比较、git diff --check、git status --short --branch 与增量脱敏检查均为 0。未变更应用、依赖及许可，回退和未执行项沿用上节。

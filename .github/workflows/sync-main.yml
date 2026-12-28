@@ -15,12 +15,21 @@ concurrency:
 
 jobs:
   sync:
+    # A reusable workflow inherits the caller context, including its dispatch event.
     if: >-
       github.repository == 'shiyi-work/X-ray' && github.repository_id == '1503366856' &&
       github.ref == 'refs/heads/main' && github.ref_protected &&
-      (github.event_name == 'push' ||
-       (github.event_name == 'workflow_dispatch' && github.actor_id == '304774077' &&
-        github.triggering_actor == 'shiyi-log'))
+      ((github.event_name == 'push' &&
+      github.workflow_ref == 'shiyi-work/X-ray/.github/workflows/sync-main.yml@refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && github.actor_id == '304774077' &&
+      github.triggering_actor == 'shiyi-log' &&
+      github.workflow_ref == 'shiyi-work/X-ray/.github/workflows/sync-main.yml@refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && github.actor_id == '304774077' &&
+      github.triggering_actor == 'shiyi-log' &&
+      github.workflow_ref == 'shiyi-work/X-ray/.github/workflows/release.yml@refs/heads/main') ||
+      (github.event_name == 'workflow_call' && github.actor_id == '304774077' &&
+      github.triggering_actor == 'shiyi-log' &&
+      github.workflow_ref == 'shiyi-work/X-ray/.github/workflows/release.yml@refs/heads/main'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: xray-mirror

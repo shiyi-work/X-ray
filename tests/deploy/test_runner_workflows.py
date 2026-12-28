@@ -154,6 +154,38 @@ def test_no_public_pr_or_mirror_can_request_write_jobs(filename):
             assert "${{ inputs." not in step.get("run", "")
 
 
+@pytest.mark.parametrize(("event", "caller", "authorized", "allowed"), [
+    ("push", "sync-main", False, True),
+    ("workflow_dispatch", "sync-main", True, True),
+    ("workflow_dispatch", "release", True, True),
+    ("workflow_call", "release", True, True),
+    ("workflow_call", "release", False, False),
+    ("workflow_call", "ci", True, False),
+    ("workflow_dispatch", "ci", True, False),
+    ("workflow_dispatch", "sync-main", False, False),
+    ("pull_request", "release", True, False),
+])
+def test_sync_event_and_caller_allowlist(event, caller, authorized, allowed):
+    sync = yaml.load((WORKFLOWS / "sync-main.yml").read_text(), Loader=yaml.BaseLoader)
+    guard = sync["jobs"]["sync"]["if"].strip()
+    prefix = ("github.repository == 'shiyi-work/X-ray' && github.repository_id == '1503366856' && "
+              "github.ref == 'refs/heads/main' && github.ref_protected && ((")
+    assert guard.startswith(prefix) and guard.endswith("))")
+    values = {
+        "github.event_name": event,
+        "github.workflow_ref": f"shiyi-work/X-ray/.github/workflows/{caller}.yml@refs/heads/main",
+        "github.actor_id": "304774077" if authorized else "0",
+        "github.triggering_actor": "shiyi-log" if authorized else "other",
+    }
+    # Evaluate the allowlist's simple comparisons without executing workflow code.
+    def matches(condition):
+        field, literal = condition.split(" == ")
+        return literal == f"'{values[field]}'"
+
+    clauses = guard[len(prefix):-2].split(") || (")
+    assert any(all(matches(test) for test in clause.split(" && ")) for clause in clauses) is allowed
+
+
 def test_active_preflight_is_read_only_even_if_release_variables_exist():
     raw = (WORKFLOWS / "release.yml").read_text()
     release = yaml.load(raw, Loader=yaml.BaseLoader)
