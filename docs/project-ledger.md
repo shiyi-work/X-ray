@@ -10026,3 +10026,8 @@ sh "$d/run" "$d/test_nine.py" tests/recovery/test_revocation_never_reactivates.p
 
 - 已读人工恢复代码、离线夹具和两条个人审查意见，核实同一个检查编号可能更新报告。所有关联方式都核对基线与完整身份事件，只有无直接关联时额外要求本轮机器人标签。最终分页和讨论查询完成后重读最新检查，结果、编号或状态变动会停写。核对两端引用后仍只允许快进。
 - python3.14 -B -m unittest discover -s tests/deploy -p test_sync_main.py 首次 41 项出现 29 处失败（1），修改脚本后 41 项通过（0）。122 项流程、144 项源码测试、actionlint、边界、矩阵、隔离编译、离线锁、三份锁文件差异、增量脱敏、明文检查、git diff --check、git status --short --branch 均为 0。实际快进须待独立复核、指定机器人、线上检查及个人重新审核。未运行真实服务、数据库、部署或发布。
+
+### 2026-12-29T04:10:05+08:00 · 主线镜像实测 / 06 分页完整性
+
+- 复核本轮控制端审查指出的成功但截短的历史响应，个人仓库只读 GraphQL 总数和 REST 实测数量均为 30（0）。人工恢复的两次核验都保留唯一历史条数，最终在已有讨论查询中独立核对目标仓库 ID 及全部状态的 PR 总数，任何不一致时停写。
+- python3.14 -B -m unittest discover -s tests/deploy -p test_sync_main.py 先运行 42 项出现 6 处失败（1），修复后 42 项通过（0）。模拟 Actions 123 项流程、145 项源码、actionlint、边界、矩阵、隔离编译、离线锁、三份锁文件差异、git diff --check、明文、增量脱敏、git status --short --branch 均为 0。变动限脚本、回归和记录，保留远端重新审核。无许可、依赖、真实服务、生产或发布变更。

@@ -49,6 +49,7 @@ class SyncTests(unittest.TestCase):
         }
         self.associated = [self.pr]
         self.history = []
+        self.history_count = None
         self.commits = [{"sha": NEW}]
         self.activity = [{"ref": "refs/heads/main", "after": OLD, "timestamp": "2026-12-28T16:20:00Z"}]
         self.effort = {
@@ -70,7 +71,11 @@ class SyncTests(unittest.TestCase):
             self.assertEqual(data["variables"], {"number": 28})
             self.assertIn("reviewThreads", data["query"])
             self.assertNotIn("mutation", data["query"])
-            return {"data": {"repository": {"pullRequest": self.discussion}}}
+            count = len(self.history) if self.history_count is None else self.history_count
+            return {"data": {"repository": {
+                "databaseId": sync.TARGET_ID, "pullRequests": {"totalCount": count},
+                "pullRequest": self.discussion,
+            }}}
         if method != "GET":
             self.writes.append((repo, path, data, method))
         if not path:
@@ -392,6 +397,17 @@ class SyncTests(unittest.TestCase):
                 with self.subTest(attribute=attribute, index=index), patch.object(self, attribute, value):
                     with self.assertRaises(sync.SyncError):
                         self.run_sync()
+        self.assertFalse(self.writes)
+
+    def test_unindexed_history_requires_independent_count_even_on_successful_reads(self):
+        self.existing = [self.pr]
+        self.review["pull_requests"] = self.associated = []
+        for size, count in ((100, 101), (101, 102), (1, 0), (1, "1"), (1, True)):
+            self.history = [self.pr] + [{"number": 100+i, "head": {"sha": OLD}} for i in range(size-1)]
+            self.history_count = count
+            with self.subTest(size=size, count=count), self.assertRaises(sync.SyncError):
+                self.run_sync()
+            self.dest = OLD
         self.assertFalse(self.writes)
 
     def test_unindexed_review_rejects_duplicate_pages_or_a_changed_creation_time(self):

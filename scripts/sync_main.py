@@ -16,6 +16,8 @@ AGENT_BOT_ID = 367158765
 DISCUSSION_QUERY = """
 query($number: Int!) {
   repository(owner: "shiyi-log", name: "X-ray") {
+    databaseId
+    pullRequests(first: 1, states: [OPEN, CLOSED, MERGED]) { totalCount }
     pullRequest(number: $number) {
       headRefOid baseRefOid state isDraft reviewDecision
       reviewThreads(first: 100) { nodes { isResolved } pageInfo { hasNextPage } }
@@ -148,11 +150,15 @@ def clean_neutral_report(text):
     return bool(match and (not match[1] or known_hints(match[1], match[2])))
 
 
-def verify_discussion(number, source, target):
+def verify_discussion(number, source, target, history_size=None):
     # REST review comments do not expose whether the thread was resolved.
     result = api(TARGET, "graphql", {"query": DISCUSSION_QUERY, "variables": {"number": number}}, "POST")
     require(not result.get("errors"), "Could not verify mirror review discussions")
     repository = (result.get("data") or {}).get("repository")
+    if history_size is not None:
+        count = ((repository or {}).get("pullRequests") or {}).get("totalCount")
+        require(type(count) is int and count == history_size and repository.get("databaseId") == TARGET_ID,
+                "Incomplete mirror PR history")
     pr = (repository or {}).get("pullRequest")
     require(pr and pr["state"] == "OPEN" and not pr["isDraft"]
             and (pr["headRefOid"], pr["baseRefOid"]) == (source, target),
@@ -263,7 +269,7 @@ def unindexed_review(pr, source):
                 "Invalid mirror commit list")
         commits.append(sha)
     require(len(set(commits)) == expected and commits[-1] == source, "Incomplete or stale mirror commit list")
-    return matches
+    return matches, len(seen)
 
 
 def verify_review_origin(pr, review, source, target):
@@ -272,11 +278,12 @@ def verify_review_origin(pr, review, source, target):
     completed = event_time(review, "completed_at")
     require(event_time(pr, "created_at") < started <= completed, "Stale PR Agent check")
     linked = review.get("pull_requests")
+    history_size = None
     cross_fork = linked == []
     if cross_fork:
         linked = api(TARGET, f"/commits/{source}/pulls?per_page=100")
         if linked == []:
-            linked = unindexed_review(pr, source)
+            linked, history_size = unindexed_review(pr, source)
     require(isinstance(linked, list) and len(linked) == 1 and matches_review(linked[0], number, source, target),
             "PR Agent check does not uniquely identify this mirror review")
     activity = api(TARGET, "/activity?ref=refs%2Fheads%2Fmain&per_page=1")
@@ -284,6 +291,7 @@ def verify_review_origin(pr, review, source, target):
             and activity[0].get("ref") == "refs/heads/main" and activity[0].get("after") == target
             and event_time(activity[0], "timestamp") < started, "Cannot verify the reviewed mirror base")
     verify_agent_activity(number, started, completed, require_label=cross_fork)
+    return history_size
 
 
 def latest_clear_check(source):
@@ -311,8 +319,7 @@ def current_review(pr, number, source, target):
     review = latest_clear_check(source)
     if not review or pr.get("mergeable_state") != "clean":
         return None
-    verify_review_origin(pr, review, source, target)
-    return review
+    return review, verify_review_origin(pr, review, source, target)
 
 
 def wait_for_review(number, source, target):
@@ -340,10 +347,11 @@ def wait_for_review(number, source, target):
             number = open_review()
             print(f"Refreshing mirror review: https://github.com/{TARGET}/pull/{number}", flush=True)
             continue
-        review = current_review(pr, number, source, target)
-        if review:
+        checked = current_review(pr, number, source, target)
+        if checked:
+            review, history_size = checked
             print(f"Mirror review check {review['id']}, branch protection clean.")
-            return number, review
+            return number, review, history_size
     raise SyncError("Timed out waiting for the mirror review. Inspect the PR and rerun.")
 
 
@@ -393,10 +401,11 @@ def reconcile(apply):
     if current != source:
         require(current == target, "Mirror changed during review")
         require(approval, "Mirror review closed before fast-forward")
-        number, review = approval
+        number, review, history_size = approval
         pr = api(TARGET, f"/pulls/{number}")
-        require(current_review(pr, number, source, target) == review, "PR Agent check changed before sync")
-        verify_discussion(number, source, target)
+        require(current_review(pr, number, source, target) == (review, history_size),
+                "PR Agent check changed before sync")
+        verify_discussion(number, source, target, history_size)
         # An agent can also replace the report in place without changing the run ID.
         require(latest_clear_check(source) == review, "PR Agent check changed during verification")
         require(head(SOURCE) == source and head(TARGET) == target, "Main changed before fast-forward")
