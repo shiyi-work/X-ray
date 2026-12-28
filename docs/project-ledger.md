@@ -9918,3 +9918,15 @@ sh "$d/run" "$d/test_nine.py" tests/recovery/test_revocation_never_reactivates.p
 ### 2026-12-28T23:42:04+08:00 · 历史发布审计入库 / 02 提交前验证
 
 - git status --short --branch 仅列本次两个文件。临时 python3.14 -B check.py remote 核验原文前缀、变更范围、清单摘要和两端发布元数据，git diff --check、git diff --cached --check、bash scripts/check-boundary.sh、两次 uv lock --check --offline、三份锁文件与 HEAD 比对、python3.13 -B scripts/validate-acceptance.py 和 gitleaks stdin --redact=100 均为 0。Gitleaks 8.24.3 官方下载与校验及临时 uv python install 3.13 --no-bin 返回 0，原生动态库安装名警告未影响检查。应用门禁范围见进度记录。后续审查与合并以 PR 和对应 SHA 为准。
+
+### 2026-12-28T23:58:42+08:00 · X-ray V2.0 / 01 范围与授权
+
+- 用户要求核实并补齐 CI、主线自动同步和按需发布配置，经过组织 PR 和双审验证后合并，再同步个人和本地主线。仅配置 GitHub 源码与安装器发布流程，默认不执行发布。本次不发版、不改历史标签或附件、不部署、不启用云资源、SSH、镜像注册表或真实服务。个人主线需通过既有 App 核验，禁用强制更新。若身份、祖先、审核或附件校验不符，停止相应写入，保留已验证内容；恢复通过后续 PR 和补跑。
+- 已读 AGENTS.md、约定、台账、进度、xray-manager、发布文档、CI、工作流测试、打包脚本和变更说明。git status、remote、branch、worktree、diff、fetch --atomic --tags、ls-remote、rev-list 和 git switch --no-track -c 均为 0。三端起点 9f91d75a91b13046cdb9c130395b0d9a9d725d99。gh api 查询两端元数据、规则、Actions 和配置名称成功，个人账户不适用的组织密钥清单请求返回 422（1）。组织规则已保护主线和版本标签，必需检查仅包括 PR Agent。项目当前未配置跨仓库写入授权。无现成可直接调用的公共同步工作流。
+
+### 2026-12-29T00:17:20+08:00 · X-ray V2.0 / 02 实现与本地验证
+
+- 用户指定使用专用 GitHub App，缺凭据告警并允许手工补跑。CI 继续只读，限定组织端并固定 Action 提交，加入验收矩阵和离线测试。同步只在组织受保护的主线运行，比较仓库身份和祖先，要求个人仓库的指定审核，不强推。发布工作流只支持手动输入，默认只读预检，写入另需授权。正式发布与镜像分步完成，复用附注对象和安装器，保留历史版本。已更新流程说明、脚本、离线测试和既有工作流契约。无应用逻辑、依赖、许可或版本变化。
+- 先写同步和发布测试，两个 python3.14 -B -m unittest discover 初跑各为 1（缺模块）。对原 ci.yml 的隔离契约检查 6 失败、22 通过（1）。首次离线获取临时 pytest 缺包（1），初次测试环境尚未就绪（1），临时 uv pip install 为 0。验证工具临时下载，官方包 SHA256 校验为 0，Python 下载中断后以官方校验后的本地包安装（0，动态库安装名警告）。首次公开只读预检出现网络超时（1），增加有限重试后 v0.0.22 plan 核验两端发布与文件通过（0）。python3.14 -B scripts/sync_main.py 只读比较通过（0）。
+- 临时 Python 3.13 环境内按 CI 范围用 pytest 禁用插件自动加载及缓存，最终 81 项通过（0），含安装器临时打包检查，未执行安装器。GITHUB_ACTIONS=true 下单独复核 59 项通过（0）。actionlint、bash scripts/check-boundary.sh、python -B scripts/validate-acceptance.py、临时缓存 compileall、两次 uv lock --check --offline、锁文件与 HEAD 比较、git diff --check、暂存检查及 gitleaks stdin --redact=100 增量扫描均为 0。
+- gh api 创建组织环境期间一次 GET 中断（1），先回读再补缺项（0）。xray-mirror 和 xray-release 都只允许 main 分支。两端启用后续不可变发布并回读（0），现有 42 版状态和摘要不变。未设置密钥或发布开关。远端审核、规则及主线同步结果通过 PR 和相应运行记录核实。
