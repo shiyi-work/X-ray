@@ -136,6 +136,54 @@ class SyncTests(unittest.TestCase):
             self.run_sync()
         self.assertFalse(self.writes)
 
+    def test_retry_waits_for_open_branch_pr_to_refresh_both_refs(self):
+        self.existing = [self.pr]
+        stale = dict(self.pr, head=dict(self.pr["head"], sha=OLD),
+                     base=dict(self.pr["base"], sha="c" * 40))
+        snapshots = [stale, self.pr]
+
+        def refresh(repo, path="", *args):
+            if path == "/pulls/28":
+                return snapshots.pop(0)
+            if "/check-runs" in path:
+                self.assertFalse(snapshots)
+                self.assertIn(NEW, path)
+            return self.api(repo, path, *args)
+
+        with patch.object(sync, "api", refresh), patch.object(sync.time, "sleep"):
+            sync.reconcile(True)
+        self.assertEqual(self.writes, [(sync.TARGET, "/git/refs/heads/main",
+                                       {"sha": NEW, "force": False}, "PATCH")])
+
+    def test_retry_after_stale_review_closed_creates_current_review(self):
+        stale = dict(self.pr, state="closed", number=27, head=dict(self.pr["head"], sha=OLD))
+        self.existing = [stale]
+
+        def refresh(repo, path="", *args):
+            if path == "/pulls/27":
+                self.existing = []
+                return stale
+            return self.api(repo, path, *args)
+
+        with patch.object(sync, "api", refresh), patch.object(sync.time, "sleep"):
+            sync.reconcile(True)
+        self.assertEqual([write[3] for write in self.writes], ["POST", "PATCH"])
+        self.assertEqual(self.dest, NEW)
+
+    def test_stale_pr_does_not_reopen_after_source_advances_again(self):
+        self.existing = [self.pr]
+        self.pr["head"]["sha"] = OLD
+
+        def advance(repo, path="", *args):
+            if path == "/pulls/28":
+                self.source = "c" * 40
+            return self.api(repo, path, *args)
+
+        with patch.object(sync, "api", advance), patch.object(sync.time, "sleep"):
+            with self.assertRaises(sync.SyncError):
+                sync.reconcile(True)
+        self.assertFalse(self.writes)
+
     def test_source_advanced_while_waiting(self):
         self.existing = [self.pr]
         with patch.object(sync, "wait_for_review", side_effect=lambda *_: setattr(self, "source", OLD)):

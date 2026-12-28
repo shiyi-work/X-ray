@@ -100,17 +100,30 @@ def clean_neutral_report(text):
 
 def wait_for_review(number, source, target):
     print(f"Mirror review: https://github.com/{TARGET}/pull/{number}", flush=True)
+    refreshes = 0
     for attempt in range(36):
         if attempt:
             time.sleep(10)
         pr = api(TARGET, f"/pulls/{number}")
         if pr["state"] != "open" and head(TARGET) == source:
             return
-        require(pr["state"] == "open" and not pr["draft"], "Mirror review closed or draft")
-        for side, repo_id, sha in (("head", SOURCE_ID, source), ("base", TARGET_ID, target)):
+        for side, repo_id in (("head", SOURCE_ID), ("base", TARGET_ID)):
             ref = pr[side]
-            require(ref["repo"]["id"] == repo_id and ref["ref"] == "main" and ref["sha"] == sha,
-                    "Review no longer matches pinned refs. Rerun against current main.")
+            require(ref["repo"]["id"] == repo_id and ref["ref"] == "main",
+                    "Unexpected mirror review branches")
+        require(not pr["draft"], "Mirror review is a draft")
+        if (pr["head"]["sha"], pr["base"]["sha"]) != (source, target):
+            # GitHub refreshes a branch PR asynchronously. Never merge the personal
+            # base into organization main, or close someone else's review to refresh it.
+            require(head(SOURCE) == source and head(TARGET) == target,
+                    "Main changed while refreshing review. Rerun against current main.")
+            require(refreshes < 6, "Stale branch PR. Inspect both refs and retry after GitHub refreshes.")
+            refreshes += 1
+            # Re-select the live branch pair, creating a new PR if the old one closed.
+            number = open_review()
+            print(f"Refreshing mirror review: https://github.com/{TARGET}/pull/{number}", flush=True)
+            continue
+        require(pr["state"] == "open", "Mirror review closed")
         runs = api(TARGET, f"/commits/{source}/check-runs?app_id={AGENT_ID}&filter=latest")
         reviews = [r for r in runs["check_runs"] if r["name"] == "PR Agent - Review"
                    and r["app"]["id"] == AGENT_ID and r["head_sha"] == source]

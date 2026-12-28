@@ -9947,3 +9947,8 @@ sh "$d/run" "$d/test_nine.py" tests/recovery/test_revocation_never_reactivates.p
 - 上轮 git commit 与 push 为 0，4a859b3 独立复审、Python 和 Vue 通过，PR Agent 要求防止组织 Latest 倒退。新增五例，未修正时发布 unittest 返回 1。仅在预检和创建新正式版时按数字比较当前 Latest，构建后和正式发布前分别复核。历史发布和预发布沿用原流程，文档同步更新。
 - 预演三端核对时将功能分支 HEAD 纳入主线比较，预期不等（1）。改为显式核对三方 main 后临时 baseline-verify.py 返回 0。43 个原始标签和解析值、42 版元数据、66 件附件摘要、两端 Latest 及不可变设置均已核对。合并后再核对 HEAD。
 - 最终 git status --short --branch 仅本任务差异。临时 Python 3.13 发布 unittest 31 项、模拟 Actions 的 pytest 82 项、CI 范围 pytest 104 项、actionlint、边界、验收矩阵、编译、离线锁及三份锁差异、git diff --check 和全 PR 增量脱敏检查均为 0。无应用、依赖或许可变化，回退及未验证项沿用前述说明。
+
+### 2026-12-29T00:33:24+08:00 · X-ray V2.0 / 06 镜像复核
+
+- 上轮提交推送为 0。b694414 独立复核及两项 CI 通过，v0.0.22 真实只读 plan 为 0。依 PR Agent 两条意见补充测试和运行说明。分支刚更新时有限刷新镜像 PR，旧 PR 已关闭时重新查找，只接受与锁定提交相符的审核。预检及镜像发布前复核个人 Latest，独自领先时停止，落后可追平，补发历史版不改变最新指向。
+- 新增回归前同步和发布 unittest 分别为 1，首次修正后发布模拟数据存在独立领先，返回 1。统一正常递增测试的初始版本后，临时 Python 3.13 下同步 15 项和发布 35 项 unittest、模拟 Actions 的 pytest 89 项及 CI 范围 pytest 111 项均为 0。git status --short --branch 仅本任务文件，actionlint、源码边界、验收矩阵、隔离编译、两次离线锁、锁文件差异、git diff --check 及全 PR 差异脱敏扫描均为 0。回退和未验证范围不变。

@@ -258,6 +258,14 @@ def stable_version(tag):
     return tuple(map(int, tag[1:].split(".")))
 
 
+def mirror_latest(org, peer):
+    # A lagging mirror is expected before a copy. Never roll an independent release back.
+    source = org.api("releases/latest")["tag_name"]
+    target = peer.api("releases/latest")["tag_name"]
+    require(stable_version(target) <= stable_version(source), "Mirror Latest is ahead of the source.")
+    return source
+
+
 def run(mode, tag, sha):
     require(mode in ("plan", "publish", "mirror"), "Unknown mode.")
     require(re.fullmatch(STABLE_TAG + r"(?:-beta\.[1-9]\d*)?", tag, re.ASCII)
@@ -297,6 +305,8 @@ def run(mode, tag, sha):
         if mode == "plan":
             peer = GitHub(TARGET, None)
             peer.identity()
+            if not spec["prerelease"]:
+                mirror_latest(org, peer)
             other = peer.tag(tag, sha)
             require(not peer.release(tag) and (other is None or other == oid),
                     "Conflicting release or tag on mirror.")
@@ -336,6 +346,8 @@ def run(mode, tag, sha):
                 latest = org.api("releases/latest")["tag_name"]
                 require(peer.api("releases/latest")["tag_name"] == latest, "Latest release mismatch.")
             return "Both releases verified"
+    if not release["prerelease"]:
+        mirror_latest(org, peer)
     if mode == "plan":
         return "Mirror pending"
 
@@ -344,7 +356,7 @@ def run(mode, tag, sha):
         require(org.tag(tag, sha) == oid and not live["draft"] and metadata(live) == metadata(release)
                 and download(org, live, tag, sha) == files, "Source changed during mirroring.")
 
-        return not live["prerelease"] and org.api("releases/latest")["tag_name"] == tag
+        return not live["prerelease"] and mirror_latest(org, peer) == tag
 
     if not other:
         peer.create_ref(tag, sha, oid)

@@ -158,7 +158,7 @@ class ReleaseTests(unittest.TestCase):
         self.build.assert_not_called()
 
     def test_numeric_patch_increase_can_publish(self):
-        self.latest[ORG] = "v0.0.9"
+        self.latest = {ORG: "v0.0.9", PERSONAL: "v0.0.9"}
         self.run_mode("plan")
         self.run_mode("publish")
         self.assertEqual(self.latest[ORG], TAG)
@@ -318,8 +318,54 @@ class ReleaseTests(unittest.TestCase):
 
     def test_current_release_is_still_marked_latest(self):
         self.run_mode("publish")
+        self.latest[PERSONAL] = "v0.0.9"
+        self.assertEqual(release.run("plan", TAG, SHA), "Mirror pending")
         self.run_mode("mirror")
         self.assertEqual(self.published[PERSONAL]["make_latest"], "true")
+        self.assertEqual(self.latest[PERSONAL], TAG)
+
+    def test_new_release_plan_detects_independent_mirror_advance(self):
+        self.latest[PERSONAL] = "v0.0.100"
+        with self.assertRaisesRegex(release.Stop, "ahead"):
+            self.run_mode("plan")
+        self.build.assert_not_called()
+        self.assertFalse(self.writes)
+
+    def test_mirror_ahead_before_start_blocks_plan_and_mirror_without_writes(self):
+        self.run_mode("publish")
+        self.latest[PERSONAL] = "v0.0.100"
+        self.writes.clear()
+        for mode in ("plan", "mirror"):
+            with self.subTest(mode=mode), self.assertRaisesRegex(release.Stop, "ahead"):
+                self.run_mode(mode)
+        self.assertFalse(self.writes)
+        self.assertEqual(self.latest[PERSONAL], "v0.0.100")
+
+    def test_mirror_advance_during_upload_keeps_draft_until_resolved(self):
+        self.run_mode("publish")
+        self.writes.clear()
+        self.after_upload = lambda: self.latest.update({PERSONAL: "v0.0.23"})
+        with self.assertRaisesRegex(release.Stop, "ahead"):
+            self.run_mode("mirror")
+        self.assertTrue(self.published[PERSONAL]["draft"])
+        self.assertEqual(self.latest[PERSONAL], "v0.0.23")
+        self.assertFalse(any(method == "PATCH" for _, method, _ in self.writes))
+        self.writes.clear()
+        with self.assertRaisesRegex(release.Stop, "ahead"):
+            self.run_mode("plan")
+        self.assertFalse(self.writes)
+        self.latest[ORG] = "v0.0.23"
+        self.run_mode("mirror")
+        self.assertEqual(self.writes, [(PERSONAL, "PATCH", "releases/1")])
+        self.assertEqual(self.published[PERSONAL]["make_latest"], "false")
+        self.assertEqual(self.latest[PERSONAL], "v0.0.23")
+
+    def test_historical_copy_preserves_a_lagging_mirrors_latest(self):
+        self.run_mode("publish")
+        self.latest[ORG] = "v0.0.23"
+        self.run_mode("mirror")
+        self.assertEqual(self.published[PERSONAL]["make_latest"], "false")
+        self.assertEqual(self.latest[PERSONAL], "v0.0.21")
 
     def test_existing_release_with_stale_mirror_latest_fails_without_writes(self):
         self.run_mode("publish")
