@@ -436,6 +436,47 @@ class SyncTests(unittest.TestCase):
                     sync.reconcile(True)
         self.assertFalse(self.writes)
 
+    def test_direct_link_still_checks_base_and_every_page_of_identity_events(self):
+        self.existing = [self.pr]
+        self.timeline = [{"event": "committed"}] * 100
+        for kind in ("closed", "reopened", "convert_to_draft", "ready_for_review", "base_ref_changed"):
+            for when in (None, self.review["started_at"], "2026-12-28T16:47:00Z"):
+                self.next_events = [{"event": kind, "created_at": when}]
+                with self.subTest(kind=kind, when=when), self.assertRaises(sync.SyncError):
+                    self.run_sync()
+                self.dest = OLD
+        self.next_events = [{"event": "reopened", "created_at": "2026-12-28T16:46:18Z"}]
+        with patch.dict(self.activity[0], timestamp=self.review["started_at"]), self.assertRaises(sync.SyncError):
+            self.run_sync()
+        self.assertFalse(self.writes)
+        self.run_sync()  # Direct association doesn't require a label.
+        self.assertEqual(self.dest, NEW)
+
+    def test_recheck_after_slow_queries_rejects_replaced_or_edited_results(self):
+        self.existing = self.history = [self.pr]
+        self.review["pull_requests"] = self.associated = []
+        for trigger, occurrence in (("timeline", 2), ("graphql", 1)):
+            for change in ({"id": 124}, {"status": "queued"}, {"conclusion": "failure"},
+                           {"output": {"text": "review changed"}},
+                           {"conclusion": "neutral", "output": {"text": MIRROR_REPORT}},
+                           {"completed_at": "2026-12-28T16:46:50Z"}):
+                seen = 0
+
+                def racing(repo, path="", *args):
+                    nonlocal seen
+                    if trigger in path:
+                        seen += 1
+                    if "/check-runs" in path and seen >= occurrence:
+                        return {"total_count": 1, "check_runs": [dict(self.review, **change)]}
+                    return self.api(repo, path, *args)
+
+                with self.subTest(trigger=trigger, change=change), patch.object(sync, "api", racing):
+                    with self.assertRaises(sync.SyncError):
+                        sync.reconcile(True)
+                    self.assertEqual(seen, occurrence)
+                self.dest = OLD
+        self.assertFalse(self.writes)
+
     def test_rechecks_latest_review_before_fast_forward(self):
         self.existing = [self.pr]
         for change in ({"id": 124}, {"status": "queued"}, {"conclusion": "failure"},
