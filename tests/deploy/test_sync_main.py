@@ -339,3 +339,20 @@ class SyncTests(unittest.TestCase):
             with self.assertRaisesRegex(sync.SyncError, "diverged"):
                 sync.observe()
         self.assertFalse(self.writes)
+
+    def test_observer_resamples_when_both_refs_move_between_reads(self):
+        self.source = self.dest = OLD
+        self.status = "behind"
+        first = True
+
+        def advance_between_reads(repo, path="", *args):
+            nonlocal first
+            if first and repo == sync.TARGET and path == "/git/ref/heads/main":
+                first = False
+                self.source = self.dest = NEW
+            return self.api(repo, path, *args)
+
+        with patch.object(sync, "api", advance_between_reads), patch.object(sync.time, "sleep"):
+            sync.observe()
+        self.assertFalse(first)
+        self.assertFalse(self.writes)

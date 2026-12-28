@@ -231,6 +231,9 @@ def observe():
                 return
             continue
         if previous != (source, target):
+            # A fast-forward between the two reads can make the mirror look ahead.
+            if head(SOURCE) != source or head(TARGET) != target:
+                continue
             require_fast_forward(source, target)
             print(f"Waiting for main sync: source {source}, mirror {target}", flush=True)
             previous = (source, target)
