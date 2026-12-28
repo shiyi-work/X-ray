@@ -50,7 +50,7 @@ class ReleaseTests(unittest.TestCase):
         self.assets = {}
         self.writes = []
         self.main = SHA
-        self.latest = {ORG: TAG, PERSONAL: TAG}
+        self.latest = {ORG: "v0.0.21", PERSONAL: "v0.0.21"}
         self.after_upload = None
         self.metadata = {
             ORG: {"id": 1503366856, "parent": {"id": 1389397460}, "fork": True},
@@ -73,7 +73,7 @@ class ReleaseTests(unittest.TestCase):
                 return self.metadata[name]
             if path == "git/ref/heads/main":
                 return {"object": {"sha": self.main}}
-            if path == "git/matching-refs/tags/" + TAG:
+            if path.startswith("git/matching-refs/tags/"):
                 if name not in self.tags:
                     return []
                 return [{"ref": "refs/tags/" + TAG, "object": {"type": "tag", "sha": self.tags[name]}}]
@@ -120,6 +120,8 @@ class ReleaseTests(unittest.TestCase):
             self.assertTrue(current["draft"])
             self.assertEqual(len(current["assets"]), 3)
             current.update(data)
+            if data["make_latest"] == "true":
+                self.latest[name] = current["tag_name"]
             return deepcopy(current)
         self.fail("unexpected GitHub request")
 
@@ -147,9 +149,49 @@ class ReleaseTests(unittest.TestCase):
         self.build.assert_not_called()
         self.assertFalse(self.writes)
 
+    def test_new_stable_must_not_roll_latest_back(self):
+        self.latest[ORG] = "v0.0.100"
+        for mode in ["plan", "publish"]:
+            with self.subTest(mode=mode), self.assertRaisesRegex(release.Stop, "newer"):
+                self.run_mode(mode)
+        self.assertFalse(self.writes)
+        self.build.assert_not_called()
+
+    def test_numeric_patch_increase_can_publish(self):
+        self.latest[ORG] = "v0.0.9"
+        self.run_mode("plan")
+        self.run_mode("publish")
+        self.assertEqual(self.latest[ORG], TAG)
+        self.build.assert_called_once()
+
+    def test_newer_stable_does_not_block_beta_plan(self):
+        self.latest[ORG] = "v1.0.0"
+        self.assertEqual(release.run("plan", TAG + "-beta.1", SHA), "Ready for publication")
+        self.build.assert_not_called()
+        self.assertFalse(self.writes)
+
+    def test_newer_release_during_build_prevents_first_write(self):
+        def change_latest(_):
+            self.latest[ORG] = "v0.1.0"
+            return self.files
+
+        self.build.side_effect = change_latest
+        with self.assertRaisesRegex(release.Stop, "newer"):
+            self.run_mode("publish")
+        self.assertFalse(self.writes)
+
+    def test_newer_release_during_organization_upload_leaves_draft(self):
+        self.after_upload = lambda: self.latest.update({ORG: "v0.0.23"})
+        with self.assertRaisesRegex(release.Stop, "newer"):
+            self.run_mode("publish")
+        self.assertTrue(self.published[ORG]["draft"])
+        self.assertEqual(self.latest[ORG], "v0.0.23")
+        self.assertFalse(any(method == "PATCH" for _, method, _ in self.writes))
+
     def test_plan_rejects_manifest_only_source_draft_without_writing(self):
         self.run_mode("publish")
         self.published[ORG]["draft"] = True
+        self.latest[ORG] = "v0.0.21"
         self.check_package.side_effect = self.real_check_package
         self.build.reset_mock()
         self.writes.clear()
@@ -167,6 +209,7 @@ class ReleaseTests(unittest.TestCase):
             self.check_package.side_effect = self.real_check_package
             self.run_mode("publish")
             self.published[ORG]["draft"] = True
+            self.latest[ORG] = "v0.0.21"
             self.build.reset_mock()
             self.check_package.reset_mock()
             self.writes.clear()
@@ -203,6 +246,7 @@ class ReleaseTests(unittest.TestCase):
         self.run_mode("publish")
         source = self.published[ORG]
         source["draft"] = True
+        self.latest[ORG] = "v0.0.21"
         source["assets"] = source["assets"][:1]
         self.writes.clear()
         self.run_mode("publish")

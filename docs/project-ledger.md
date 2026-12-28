@@ -9941,3 +9941,9 @@ sh "$d/run" "$d/test_nine.py" tests/recovery/test_revocation_never_reactivates.p
 
 - git commit、push 和 PR 正文更新成功。8b1a1ac 经独立复审通过，五个讨论解决。查询讨论时初次 GraphQL 括号错误（1），更正后读回成功（0）。PR Agent 要求明确可复用工作流入口。按 GitHub 调用方上下文核对工作流路径，保留主线推送和指定维护者手动入口，限定受保护的组织主线，显式覆盖获准发布流程的手动或工作流调用。发布模板仍未启用。
 - 先增 9 个契约用例，GITHUB_ACTIONS=true 的 pytest 初测 9 失败、68 通过（1），修正后 77 项通过（0）。最终 CI 范围 99 项通过（0）。actionlint、源码边界、验收矩阵、隔离编译、离线锁和锁文件比较、git diff --check、git status --short --branch 与增量脱敏检查均为 0。未变更应用、依赖及许可，回退和未执行项沿用上节。
+
+### 2026-12-29T00:30:28+08:00 · X-ray V2.0 / 05 正式版本递增与历史核对
+
+- 上轮 git commit 与 push 为 0，4a859b3 独立复审、Python 和 Vue 通过，PR Agent 要求防止组织 Latest 倒退。新增五例，未修正时发布 unittest 返回 1。仅在预检和创建新正式版时按数字比较当前 Latest，构建后和正式发布前分别复核。历史发布和预发布沿用原流程，文档同步更新。
+- 预演三端核对时将功能分支 HEAD 纳入主线比较，预期不等（1）。改为显式核对三方 main 后临时 baseline-verify.py 返回 0。43 个原始标签和解析值、42 版元数据、66 件附件摘要、两端 Latest 及不可变设置均已核对。合并后再核对 HEAD。
+- 最终 git status --short --branch 仅本任务差异。临时 Python 3.13 发布 unittest 31 项、模拟 Actions 的 pytest 82 项、CI 范围 pytest 104 项、actionlint、边界、验收矩阵、编译、离线锁及三份锁差异、git diff --check 和全 PR 增量脱敏检查均为 0。无应用、依赖或许可变化，回退及未验证项沿用前述说明。

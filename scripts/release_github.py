@@ -23,6 +23,7 @@ SOURCE = "shiyi-work/X-ray"
 TARGET = "shiyi-log/X-ray"
 REPOS = {SOURCE: 1503366856, TARGET: 1389397460}
 FIELDS = ("tag_name", "target_commitish", "name", "body", "prerelease")
+STABLE_TAG = r"v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
 
 
 class Stop(Exception):
@@ -252,9 +253,14 @@ def deliver(gh, current, spec, files, tag, sha, oid, before_publish):
         require(gh.api("releases/latest")["tag_name"] == tag, "Latest release mismatch.")
 
 
+def stable_version(tag):
+    require(re.fullmatch(STABLE_TAG, tag, re.ASCII), "Expected a stable version tag.")
+    return tuple(map(int, tag[1:].split(".")))
+
+
 def run(mode, tag, sha):
     require(mode in ("plan", "publish", "mirror"), "Unknown mode.")
-    require(re.fullmatch(r"v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-beta\.[1-9]\d*)?", tag, re.ASCII)
+    require(re.fullmatch(STABLE_TAG + r"(?:-beta\.[1-9]\d*)?", tag, re.ASCII)
             and re.fullmatch("[0-9a-f]{40}", sha), "Invalid tag or SHA.")
     token = os.environ.get("GH_TOKEN")
     require(mode == "plan" or token, "Missing organization credential.")
@@ -264,12 +270,19 @@ def run(mode, tag, sha):
     release = org.release(tag)
     require(not release or oid, "Release without its original tag.")
 
-    def check_main():
+    def check_candidate():
         require(org.api("git/ref/heads/main")["object"]["sha"] == sha, "Organization main changed.")
+        if "-" in tag:
+            return False
+        # The historical 0.14.x series predates the current 0.0.x release line.
+        latest = org.api("releases/latest")["tag_name"]
+        require(stable_version(tag) > stable_version(latest),
+                "A new stable release must be newer than the current Latest.")
+        return True
 
     if not release or release["draft"]:
         require(mode != "mirror", "Organization release is not published.")
-        check_main()
+        check_candidate()
         notes = local_notes(tag, sha)
         spec = dict(tag_name=tag, target_commitish=sha, name=f"X-ray {tag}",
                     body=notes, prerelease="-" in tag)
@@ -292,7 +305,7 @@ def run(mode, tag, sha):
             files = build(tag)
             require(files == recover(files[packed], tag, sha), "Build verification failed.")
             check_package(files[packed], tag)
-        check_main()
+        check_candidate()
         if not oid:
             obj = org.api("git/tags", "POST", {
                 "tag": tag, "message": spec["name"], "object": sha, "type": "commit",
@@ -300,11 +313,7 @@ def run(mode, tag, sha):
             oid = obj["sha"]
             org.create_ref(tag, sha, oid)
 
-        def check_publish():
-            check_main()
-            return not spec["prerelease"]
-
-        deliver(org, release, spec, files, tag, sha, oid, check_publish)
+        deliver(org, release, spec, files, tag, sha, oid, check_candidate)
         return "Published and verified"
 
     files = download(org, release, tag, sha)
