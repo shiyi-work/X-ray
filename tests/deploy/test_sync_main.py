@@ -30,6 +30,7 @@ class SyncTests(unittest.TestCase):
         self.writes = []
         self.pr = {
             "number": 28, "state": "open", "draft": False, "mergeable_state": "clean",
+            "created_at": "2026-12-28T16:30:00Z",
             "head": {"sha": NEW, "ref": "main", "repo": {"id": sync.SOURCE_ID}},
             "base": {"sha": OLD, "ref": "main", "repo": {"id": sync.TARGET_ID}},
         }
@@ -43,7 +44,17 @@ class SyncTests(unittest.TestCase):
         self.review = {
             "name": "PR Agent - Review", "app": {"id": 6141786}, "head_sha": NEW,
             "conclusion": "success", "status": "completed",
+            "id": 123, "pull_requests": [self.pr], "started_at": "2026-12-28T16:46:19Z",
+            "completed_at": "2026-12-28T16:46:48Z",
         }
+        self.associated = [self.pr]
+        self.activity = [{"ref": "refs/heads/main", "after": OLD, "timestamp": "2026-12-28T16:20:00Z"}]
+        self.effort = {
+            "event": "labeled", "actor": {"login": "shiyi-pr-agent[bot]", "id": 367158765},
+            "label": {"name": "Review effort 4/5"}, "created_at": "2026-12-28T16:46:46Z",
+        }
+        self.timeline = [self.effort]
+        self.next_events = []
         self.target = {
             "id": sync.TARGET_ID, "full_name": sync.TARGET, "fork": False,
             "visibility": "public", "archived": False, "default_branch": "main",
@@ -71,7 +82,16 @@ class SyncTests(unittest.TestCase):
         if path in ("/pulls", "/pulls/28"):
             return self.pr
         if "/check-runs" in path:
-            return {"check_runs": [self.review]}
+            return {"total_count": 1, "check_runs": [self.review]}
+        evidence = {
+            f"/commits/{NEW}/pulls?per_page=100": self.associated,
+            "/activity?ref=refs%2Fheads%2Fmain&per_page=1": self.activity,
+            "/issues/28/timeline?per_page=100": self.timeline,
+            "/issues/28/timeline?per_page=100&page=2": self.next_events,
+        }
+        if path in evidence:
+            self.assertEqual((repo, method), (sync.TARGET, "GET"))
+            return evidence[path]
         if path == "/git/refs/heads/main":
             self.dest = data["sha"]
             return {"object": {"sha": self.dest}}
@@ -229,6 +249,121 @@ class SyncTests(unittest.TestCase):
             self.run_sync()
         self.assertFalse(self.writes)
 
+    def test_review_requires_current_pr_and_both_exact_refs(self):
+        self.existing = [self.pr]
+        for changed in (
+            {"started_at": self.pr["created_at"]}, {"started_at": "2026-12-28T16:29:59Z"},
+            {"started_at": None}, {"completed_at": "invalid"}, {"completed_at": self.pr["created_at"]},
+            {"id": None}, {"pull_requests": None}, {"pull_requests": [self.pr, self.pr]},
+            {"pull_requests": [dict(self.pr, number=29)]},
+            {"pull_requests": [dict(self.pr, head=dict(self.pr["head"], ref="feature"))]},
+            {"pull_requests": [dict(self.pr, base=dict(self.pr["base"], sha=NEW))]},
+            {"pull_requests": [dict(self.pr, base=dict(self.pr["base"], repo={"id": 99}))]},
+        ):
+            with self.subTest(changed=changed), patch.dict(self.review, changed):
+                with self.assertRaises(sync.SyncError):
+                    self.run_sync()
+        self.assertFalse(self.writes)
+
+    def test_cross_fork_review_accepts_only_the_current_bot_label(self):
+        self.pr["created_at"] = "2026-12-28T16:46:18Z"  # One second before this check started.
+        self.review.update(pull_requests=[], conclusion="neutral", output={"text": MIRROR_REPORT})
+        old = dict(self.effort, label={"name": "Review effort 5/5"})
+        self.timeline = [
+            dict(old, created_at="2026-12-28T16:39:57Z"), {"event": "committed"},
+            dict(old, event="unlabeled"), self.effort,
+        ]
+        self.run_sync()
+        self.assertEqual(self.dest, NEW)
+
+    def test_cross_fork_review_requires_unambiguous_commit_base_and_timeline(self):
+        self.existing = [self.pr]
+        self.review["pull_requests"] = []
+        for attribute, values in (
+            ("associated", [[], [self.pr, self.pr], [dict(self.pr, number=27)],
+                            [dict(self.pr, head=dict(self.pr["head"], sha=OLD))],
+                            [dict(self.pr, base=dict(self.pr["base"], ref="other"))]]),
+            ("activity", [[], [dict(self.activity[0], after=NEW)], [dict(self.activity[0], ref="other")],
+                          [dict(self.activity[0], timestamp=self.review["started_at"])]]),
+            ("timeline", [
+                [], [self.effort, self.effort],
+                [dict(self.effort, actor={"id": 1, "login": "shiyi-pr-agent[bot]"})],
+                [dict(self.effort, actor={"id": 367158765, "login": "other"})],
+                [dict(self.effort, label={"name": "Review effort 6/5"})],
+                [dict(self.effort, created_at="2026-12-28T16:46:18Z")],
+                [dict(self.effort, created_at="2026-12-28T16:46:49Z")],
+                *[[self.effort, {"event": event}] for event in
+                  ("base_ref_changed", "reopened", "closed", "head_ref_force_pushed")],
+            ]),
+        ):
+            for value in values:
+                with self.subTest(attribute=attribute, evidence=value), patch.object(self, attribute, value):
+                    with self.assertRaises(sync.SyncError):
+                        self.run_sync()
+        self.assertFalse(self.writes)
+
+    def test_cross_fork_verifies_all_timeline_pages(self):
+        self.existing = [self.pr]
+        self.review["pull_requests"] = []
+        self.timeline = [{"event": "committed"}] * 99 + [self.effort]
+        self.next_events = [{"event": "reopened"}]
+        with self.assertRaises(sync.SyncError):
+            self.run_sync()
+
+        def failing_page(repo, path="", *args):
+            if path.endswith("&page=2"):
+                raise sync.SyncError("second page unavailable")
+            return self.api(repo, path, *args)
+
+        with patch.object(sync, "api", failing_page), self.assertRaisesRegex(sync.SyncError, "unavailable"):
+            sync.reconcile(True)
+        self.assertFalse(self.writes)
+        self.timeline = [{"event": "committed"}] * 100
+        self.next_events = [self.effort]
+        self.run_sync()
+        self.assertEqual(self.dest, NEW)
+
+    def test_rechecks_latest_review_before_fast_forward(self):
+        self.existing = [self.pr]
+        for change in ({"id": 124}, {"status": "queued"}, {"conclusion": "failure"},
+                       {"pull_requests": [dict(self.pr, number=27)]}):
+            checks = iter([self.review, dict(self.review, **change)])
+
+            def replaced(repo, path="", *args):
+                if "/check-runs" in path:
+                    return {"total_count": 1, "check_runs": [next(checks)]}
+                return self.api(repo, path, *args)
+
+            with self.subTest(change=change), patch.object(sync, "api", replaced):
+                with self.assertRaises(sync.SyncError):
+                    sync.reconcile(True)
+        self.assertFalse(self.writes)
+
+    def test_ambiguous_or_incomplete_check_page_is_not_an_approval(self):
+        self.existing = [self.pr]
+        for checks in ([self.review], [self.review, dict(self.review, id=124)]):
+            def partial(repo, path="", *args):
+                if "/check-runs" in path:
+                    return {"total_count": 2, "check_runs": checks}
+                return self.api(repo, path, *args)
+
+            with self.subTest(count=len(checks)), patch.object(sync, "api", partial):
+                with self.assertRaises(sync.SyncError):
+                    sync.reconcile(True)
+        self.assertFalse(self.writes)
+
+    def test_rechecks_refs_after_final_discussion(self):
+        self.existing = [self.pr]
+
+        def race(repo, path="", *args):
+            if path == "graphql":
+                self.source = "c" * 40
+            return self.api(repo, path, *args)
+
+        with patch.object(sync, "api", race), self.assertRaises(sync.SyncError):
+            sync.reconcile(True)
+        self.assertFalse(self.writes)
+
     def test_retry_waits_for_open_branch_pr_to_refresh_both_refs(self):
         self.existing = [self.pr]
         stale = dict(self.pr, head=dict(self.pr["head"], sha=OLD),
@@ -236,7 +371,7 @@ class SyncTests(unittest.TestCase):
         snapshots = [stale, self.pr]
 
         def refresh(repo, path="", *args):
-            if path == "/pulls/28":
+            if path == "/pulls/28" and snapshots:
                 return snapshots.pop(0)
             if "/check-runs" in path:
                 self.assertFalse(snapshots)
