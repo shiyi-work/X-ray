@@ -11,6 +11,30 @@ import time
 SOURCE, SOURCE_ID = "shiyi-work/X-ray", 1503366856
 TARGET, TARGET_ID = "shiyi-log/X-ray", 1389397460
 AGENT_ID = 6141786
+DISCUSSION_QUERY = """
+query($number: Int!) {
+  repository(owner: "shiyi-log", name: "X-ray") {
+    pullRequest(number: $number) {
+      headRefOid baseRefOid state isDraft reviewDecision
+      reviewThreads(first: 100) { nodes { isResolved } pageInfo { hasNextPage } }
+      latestReviews(first: 100) { nodes { state } pageInfo { hasNextPage } }
+    }
+  }
+}
+"""
+
+# Only the known static hints in the mirror review can accompany a clean verdict.
+RISK_HINTS = {
+    "Sensitive paths": {
+        f"<code>.github/workflows/{name}.yml</code>" for name in ("ci", "sync-main", "release")
+    },
+    "Risky shapes": {
+        "<code>Credential or secret key</code> in <code>.github/workflows/sync-main.yml</code>",
+        "<code>Credential or secret key</code> in <code>docs/workflow-templates/release.yml</code>",
+        "<code>Removed Python function</code> in <code>tests/deploy/test_delivery_contract.py</code>",
+        "<code>Removed Python function</code> in <code>tests/deploy/test_runner_workflows.py</code>",
+    },
+}
 
 
 class SyncError(Exception):
@@ -29,7 +53,12 @@ def api(repo, path="", data=None, method="GET"):
         env["GH_TOKEN"] = token
     if method != "GET":
         require(repo == TARGET, "Refusing to write to the source")
-    args = ["gh", "api", "--hostname", "github.com", "--method", method, f"repos/{repo}{path}"]
+    discussion = path == "graphql"
+    if discussion:
+        require(repo == TARGET and method == "POST" and (data or {}).get("query") == DISCUSSION_QUERY,
+                "Unexpected discussion query")
+    endpoint = "graphql" if discussion else f"repos/{repo}{path}"
+    args = ["gh", "api", "--hostname", "github.com", "--method", method, endpoint]
     payload = None
     if data is not None:
         args += ["--input", "-"]
@@ -46,8 +75,8 @@ def api(repo, path="", data=None, method="GET"):
             code = status[1].decode() if status else "transport"
         except subprocess.TimeoutExpired:
             code = "timeout"
-        if method != "GET" or code in {"401", "403", "404", "422"} or attempt == 2:
-            raise SyncError(f"{method} {repo}{path} failed ({code}). Check the run and retry.")
+        if (method != "GET" and not discussion) or code in {"401", "403", "404", "422"} or attempt == 2:
+            raise SyncError(f"{method} {endpoint} failed ({code}). Check the run and retry.")
         time.sleep(2**attempt)
 
 
@@ -83,19 +112,56 @@ def open_review():
     return pr["number"]
 
 
+def known_hints(total, rows):
+    seen = set()
+    count = 0
+    for row in rows.split("<br>\n"):
+        group = re.fullmatch(r"<strong>(Sensitive paths|Risky shapes) \(([0-9]+)\):</strong> (.+)", row)
+        if not group or group[1] in seen:
+            return False
+        seen.add(group[1])
+        items = group[3].split(", ")
+        if (str(len(items)) != group[2] or len(set(items)) != len(items)
+                or not set(items) <= RISK_HINTS[group[1]]):
+            return False
+        count += len(items)
+    return str(count) == total
+
+
 def clean_neutral_report(text):
     # Recognize only complete, known PR Agent reports. New formats need manual review.
-    report = text.strip()
+    report = text.strip().replace("\r\n", "\n")
     if report == "未发现重大问题":
         return True
-    return re.fullmatch(
+    match = re.fullmatch(
         r"## PR 审查报告 🔍\n\n以下要点可帮助进行代码审查：\n\n<table>\n"
+        r"(?:<tr><td>⚠️&nbsp;<strong>Risk checks:</strong> ([0-9]+) finding\(s\) detected<br>\n"
+        r"(.+(?:<br>\n.+)?)</td></tr>\n)?"
         r"<tr><td>⏱️&nbsp;<strong>预计审查工作量</strong>: [1-5] [🔵⚪]{5}</td></tr>\n"
-        r"<tr><td>🧪&nbsp;<strong>(?:未找到相关测试|找到相关测试)</strong></td></tr>\n"
+        r"<tr><td>🧪&nbsp;<strong>(?:未找到相关测试|找到相关测试|此 PR 包含测试)</strong></td></tr>\n"
         r"<tr><td>🔒&nbsp;<strong>未发现安全隐患</strong></td></tr>\n"
         r"<tr><td>⚡&nbsp;<strong>未发现重大问题</strong></td></tr>\n</table>",
         report,
-    ) is not None
+    )
+    return bool(match and (not match[1] or known_hints(match[1], match[2])))
+
+
+def verify_discussion(number, source, target):
+    # REST review comments do not expose whether the thread was resolved.
+    result = api(TARGET, "graphql", {"query": DISCUSSION_QUERY, "variables": {"number": number}}, "POST")
+    require(not result.get("errors"), "Could not verify mirror review discussions")
+    repository = (result.get("data") or {}).get("repository")
+    pr = (repository or {}).get("pullRequest")
+    require(pr and pr["state"] == "OPEN" and not pr["isDraft"]
+            and (pr["headRefOid"], pr["baseRefOid"]) == (source, target),
+            "Mirror review changed while checking discussions")
+    threads, reviews = pr["reviewThreads"], pr["latestReviews"]
+    require(threads["pageInfo"]["hasNextPage"] is False and reviews["pageInfo"]["hasNextPage"] is False,
+            "Mirror review is too large to verify automatically")
+    require(pr["reviewDecision"] in (None, "APPROVED")
+            and all(r["state"] in ("APPROVED", "COMMENTED", "DISMISSED") for r in reviews["nodes"])
+            and all(t["isResolved"] is True for t in threads["nodes"]),
+            "Mirror review has outstanding feedback")
 
 
 def wait_for_review(number, source, target):
@@ -133,14 +199,42 @@ def wait_for_review(number, source, target):
         review = reviews[0]
         conclusion = review["conclusion"]
         # The mirror App can issue a nonblocking report as neutral. Never accept an empty skip.
-        report = review.get("output", {}).get("text") or ""
-        require(conclusion == "success" or (
-            conclusion == "neutral" and clean_neutral_report(report)
-        ), "PR Agent did not issue a clear review")
+        output = review.get("output") or {}
+        report = output.get("text") or ""
+        require(conclusion in ("success", "neutral") and not output.get("annotations_count")
+                and ((conclusion == "success" and not report) or clean_neutral_report(report)),
+                "PR Agent did not issue a clear review")
         if pr["mergeable_state"] == "clean":
             print(f"Mirror review {conclusion}, branch protection clean.")
-            return
+            return number
     raise SyncError("Timed out waiting for the mirror review. Inspect the PR and rerun.")
+
+
+def require_fast_forward(source, target):
+    diff = api(SOURCE, f"/compare/{target}...{source}?per_page=1")
+    require(diff["status"] == "ahead" and diff["merge_base_commit"]["sha"] == target,
+            "Mirror is ahead or has diverged. Do not force update.")
+
+
+def observe():
+    """Watch both live refs without delegating credentials to this checkout."""
+    verify_pair()
+    previous = None
+    for attempt in range(41):
+        if attempt:
+            time.sleep(30)
+        source, target = head(SOURCE), head(TARGET)
+        if source == target:
+            verify_pair()
+            if head(SOURCE) == source == head(TARGET):
+                print(f"Verified both main refs at {source}")
+                return
+            continue
+        if previous != (source, target):
+            require_fast_forward(source, target)
+            print(f"Waiting for main sync: source {source}, mirror {target}", flush=True)
+            previous = (source, target)
+    raise SyncError("Timed out waiting for main sync. Check the controller and mirror PR, then retry.")
 
 
 def reconcile(apply):
@@ -150,16 +244,16 @@ def reconcile(apply):
     if source == target:
         print("Both main refs already match.")
         return
-    diff = api(SOURCE, f"/compare/{target}...{source}?per_page=1")
-    require(diff["status"] == "ahead" and diff["merge_base_commit"]["sha"] == target,
-            "Mirror is ahead or has diverged. Do not force update.")
-    require(apply, "Mirror is behind. Configure the mirror App or use the documented local retry.")
-    wait_for_review(open_review(), source, target)
+    require_fast_forward(source, target)
+    require(apply, "Mirror is behind. Check the controller or use the documented local retry.")
+    number = wait_for_review(open_review(), source, target)
     verify_pair()
     require(head(SOURCE) == source, "Source advanced during review. Rerun for the new head.")
     current = head(TARGET)
     if current != source:
         require(current == target, "Mirror changed during review")
+        require(number, "Mirror review closed before fast-forward")
+        verify_discussion(number, source, target)
         api(TARGET, "/git/refs/heads/main", {"sha": source, "force": False}, "PATCH")
     require(head(TARGET) == source == head(SOURCE), "Post-sync verification failed. Rerun.")
     print(f"Verified fast-forward to {source}")
@@ -168,9 +262,12 @@ def reconcile(apply):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--wait", action="store_true", help="Observe automatic synchronization without writes")
     mode.add_argument("--apply", action="store_true", help="Use the dedicated mirror App")
     mode.add_argument("--local", action="store_true", help="Explicit operator retry via local gh")
     args = parser.parse_args()
+    if args.wait:
+        return observe()
     if args.local:
         require(not os.getenv("GITHUB_ACTIONS"), "Local recovery cannot run in Actions")
     if args.apply:
