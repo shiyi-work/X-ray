@@ -333,6 +333,17 @@ class SyncTests(unittest.TestCase):
         self.run_sync()
         self.assertEqual(self.dest, NEW)
 
+    def test_draft_transitions_at_or_after_review_invalidate_the_check(self):
+        self.review["pull_requests"] = []
+        self.existing = [self.pr]
+        for kind in ("convert_to_draft", "ready_for_review"):
+            for when in (self.review["started_at"], self.review["completed_at"], "2026-02-30T12:00:00Z"):
+                self.timeline = [self.effort, {"event": kind, "created_at": when}]
+                with self.subTest(kind=kind, when=when), self.assertRaises(sync.SyncError):
+                    self.run_sync()
+                self.dest = OLD
+        self.assertFalse(self.writes)
+
     def test_only_identity_changes_strictly_before_review_are_historical(self):
         self.existing = [self.pr]
         self.review["pull_requests"] = []

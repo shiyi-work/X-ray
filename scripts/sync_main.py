@@ -200,7 +200,8 @@ def verify_agent_activity(number, started, completed):
             kind = event.get("event")
             require(kind, "Missing mirror review event")
             if kind in {
-                "base_ref_changed", "reopened", "closed", "merged", "converted_to_draft",
+                "base_ref_changed", "reopened", "closed", "merged", "convert_to_draft", "converted_to_draft",
+                "ready_for_review",
                 "head_ref_force_pushed", "base_ref_force_pushed", "head_ref_deleted", "head_ref_restored",
             }:
                 require(event_time(event, "created_at") < started, "Mirror review history changed")
