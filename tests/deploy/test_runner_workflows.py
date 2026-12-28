@@ -6,6 +6,7 @@ import yaml
 
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+TEMPLATE = WORKFLOWS.parents[1] / "docs/workflow-templates/release.yml"
 
 
 def _ci_workflow():
@@ -118,7 +119,7 @@ def test_frontend_selects_pinned_pnpm_after_node_without_corepack_lookup():
     assert f'test "$(pnpm --version)" = "{version}"' in steps[install]["run"]
 
 
-@pytest.mark.parametrize("filename", ["sync-main.yml", "release.yml"])
+@pytest.mark.parametrize("filename", ["sync-main.yml", "release.yml", TEMPLATE])
 def test_no_public_pr_or_mirror_can_request_write_jobs(filename):
     workflow = yaml.load((WORKFLOWS / filename).read_text(), Loader=yaml.BaseLoader)
     assert workflow["permissions"]["contents"] == "read"
@@ -153,7 +154,25 @@ def test_no_public_pr_or_mirror_can_request_write_jobs(filename):
             assert "${{ inputs." not in step.get("run", "")
 
 
-def test_sync_triggers_and_release_opt_in():
+def test_active_preflight_is_read_only_even_if_release_variables_exist():
+    raw = (WORKFLOWS / "release.yml").read_text()
+    release = yaml.load(raw, Loader=yaml.BaseLoader)
+    assert set(release["on"]) == {"workflow_dispatch"}
+    assert set(release["on"]["workflow_dispatch"]["inputs"]) == {"tag", "sha"}
+    assert release["permissions"] == {"contents": "read"}
+    assert set(release["jobs"]) == {"verify"}
+    verify = release["jobs"]["verify"]
+    assert not {"environment", "permissions", "uses"} & verify.keys()
+    assert all(key not in raw for key in ("secrets.", "vars.", "write", "publish", "mirror"))
+    checkout, plan = verify["steps"]
+    assert checkout["uses"].startswith("actions/checkout@")
+    assert plan["run"].strip().splitlines() == [
+        'test "$GITHUB_REF" = refs/heads/main',
+        'python3 scripts/release_github.py plan --tag "$TAG" --sha "$SHA"',
+    ]
+
+
+def test_sync_triggers_and_inactive_release_template():
     def workflow(name):
         return yaml.load((WORKFLOWS / name).read_text(), Loader=yaml.BaseLoader)
 
@@ -161,13 +180,13 @@ def test_sync_triggers_and_release_opt_in():
     assert sync["on"]["push"] == {"branches": ["main"]}
     assert set(sync["on"]) == {"push", "workflow_dispatch", "workflow_call"}
     assert sync["concurrency"]["group"] == "xray-sync-main"
-    release = workflow("release.yml")
+    release = workflow(TEMPLATE)
     assert set(release["on"]) == {"workflow_dispatch"}
     inputs = release["on"]["workflow_dispatch"]["inputs"]
     assert inputs["mode"]["default"] == "plan"
     assert set(inputs["mode"]["options"]) == {"plan", "publish", "mirror"}
     assert inputs["sha"]["required"] == inputs["tag"]["required"] == "true"
-    assert "inputs.tag" in release["concurrency"]["group"]
+    assert release["concurrency"]["group"] == "xray-release"
     assert "XRAY_RELEASE_ENABLED" in str(release["jobs"]["verify"])
     assert release["jobs"]["publish"]["permissions"] == {"contents": "write"}
     assert release["jobs"]["publish"]["needs"] == "verify"

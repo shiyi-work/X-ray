@@ -226,7 +226,7 @@ def metadata(release):
     return {key: release[key] for key in FIELDS}
 
 
-def deliver(gh, current, spec, files, tag, sha, oid, latest, guard):
+def deliver(gh, current, spec, files, tag, sha, oid, before_publish):
     if current is None:
         current = gh.api("releases", "POST", {**spec, "draft": True, "make_latest": "false"})
     require(current["draft"] and metadata(current) == spec, "Conflicting draft.")
@@ -240,8 +240,9 @@ def deliver(gh, current, spec, files, tag, sha, oid, latest, guard):
     draft = gh.api(path)
     require(draft["draft"] and metadata(draft) == spec and download(gh, draft, tag, sha) == files,
             "Draft verification failed.")
-    guard()
     require(gh.tag(tag, sha) == oid, "Tag changed during upload.")
+    # Decide Latest only after the final checks, under the workflow's cross-tag lock.
+    latest = before_publish()
     gh.api(path, "PATCH", {"draft": False, "make_latest": "true" if latest else "false"})
     published = gh.api(path)
     require(not published["draft"] and metadata(published) == spec
@@ -276,19 +277,21 @@ def run(mode, tag, sha):
         existing = download(org, release, tag, sha) if release else {}
         packed = next(iter(names(tag)))
         require(not existing or packed in existing, "Missing original archive.")
+        if existing:
+            files = recover(existing[packed], tag, sha)
+            require(existing.items() <= files.items(), "Draft contains different attachments.")
+            check_package(files[packed], tag)
         if mode == "plan":
             peer = GitHub(TARGET, None)
             peer.identity()
             other = peer.tag(tag, sha)
             require(not peer.release(tag) and (other is None or other == oid),
                     "Conflicting release or tag on mirror.")
-            if existing:
-                require(existing.items() <= recover(existing[packed], tag, sha).items(),
-                        "Draft contains different attachments.")
             return "Ready for publication"
-        files = recover(existing[packed], tag, sha) if existing else build(tag)
-        require(files == recover(files[packed], tag, sha), "Build verification failed.")
-        check_package(files[packed], tag)
+        if not existing:
+            files = build(tag)
+            require(files == recover(files[packed], tag, sha), "Build verification failed.")
+            check_package(files[packed], tag)
         check_main()
         if not oid:
             obj = org.api("git/tags", "POST", {
@@ -296,7 +299,12 @@ def run(mode, tag, sha):
             })
             oid = obj["sha"]
             org.create_ref(tag, sha, oid)
-        deliver(org, release, spec, files, tag, sha, oid, not spec["prerelease"], check_main)
+
+        def check_publish():
+            check_main()
+            return not spec["prerelease"]
+
+        deliver(org, release, spec, files, tag, sha, oid, check_publish)
         return "Published and verified"
 
     files = download(org, release, tag, sha)
@@ -315,6 +323,9 @@ def run(mode, tag, sha):
         require(present.items() <= files.items(), "Mirror files conflict.")
         if not target["draft"]:
             require(present == files, "Mirror is incomplete.")
+            if not release["prerelease"]:
+                latest = org.api("releases/latest")["tag_name"]
+                require(peer.api("releases/latest")["tag_name"] == latest, "Latest release mismatch.")
             return "Both releases verified"
     if mode == "plan":
         return "Mirror pending"
@@ -324,10 +335,11 @@ def run(mode, tag, sha):
         require(org.tag(tag, sha) == oid and not live["draft"] and metadata(live) == metadata(release)
                 and download(org, live, tag, sha) == files, "Source changed during mirroring.")
 
-    latest = not release["prerelease"] and org.api("releases/latest")["tag_name"] == tag
+        return not live["prerelease"] and org.api("releases/latest")["tag_name"] == tag
+
     if not other:
         peer.create_ref(tag, sha, oid)
-    deliver(peer, target, metadata(release), files, tag, sha, oid, latest, check_source)
+    deliver(peer, target, metadata(release), files, tag, sha, oid, check_source)
     return "Mirror published and verified"
 
 

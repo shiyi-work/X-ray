@@ -9930,3 +9930,9 @@ sh "$d/run" "$d/test_nine.py" tests/recovery/test_revocation_never_reactivates.p
 - 先写同步和发布测试，两个 python3.14 -B -m unittest discover 初跑各为 1（缺模块）。对原 ci.yml 的隔离契约检查 6 失败、22 通过（1）。首次离线获取临时 pytest 缺包（1），初次测试环境尚未就绪（1），临时 uv pip install 为 0。验证工具临时下载，官方包 SHA256 校验为 0，Python 下载中断后以官方校验后的本地包安装（0，动态库安装名警告）。首次公开只读预检出现网络超时（1），增加有限重试后 v0.0.22 plan 核验两端发布与文件通过（0）。python3.14 -B scripts/sync_main.py 只读比较通过（0）。
 - 临时 Python 3.13 环境内按 CI 范围用 pytest 禁用插件自动加载及缓存，最终 81 项通过（0），含安装器临时打包检查，未执行安装器。GITHUB_ACTIONS=true 下单独复核 59 项通过（0）。actionlint、bash scripts/check-boundary.sh、python -B scripts/validate-acceptance.py、临时缓存 compileall、两次 uv lock --check --offline、锁文件与 HEAD 比较、git diff --check、暂存检查及 gitleaks stdin --redact=100 增量扫描均为 0。
 - gh api 创建组织环境期间一次 GET 中断（1），先回读再补缺项（0）。xray-mirror 和 xray-release 都只允许 main 分支。两端启用后续不可变发布并回读（0），现有 42 版状态和摘要不变。未设置密钥或发布开关。远端审核、规则及主线同步结果通过 PR 和相应运行记录核实。
+
+### 2026-12-29T00:24:32+08:00 · X-ray V2.0 / 03 组织 PR #11 首轮审查及修正
+
+- 功能分支提交和推送为 0。组织 PR #11 首版 7ceb63a 的 Python 和 Vue 检查通过。新增并回读独立主线规则 30718586（0），严格要求 GitHub Actions 的两项源码检查，同时保留原有 PR、讨论解决、禁止强推删除及 PR Agent 规则。回退时须通过修正 PR 保持必需检查名可用。
+- 读取首轮独立审查和 PR Agent 五条意见。发布写入移至 docs/workflow-templates/release.yml，活动 release.yml 只有只读预检。写入模板跨版本串行，发布前复查最新版本，补跑核对两端最新版本，草稿预检验证归档。同步改为识别完整中性报告。更新操作说明和契约测试，项目禁用发布规则不变。
+- 对修正前行为，临时 Python 3.13 运行 pytest 新契约 4 失败、62 通过（1），发布用例两轮 unittest 均为 1。修正后同环境模拟 Actions 的 pytest 68 项、发布 unittest 26 项、CI 范围 pytest 90 项均为 0。actionlint 三个活动文件和非活动模板、源码边界、验收矩阵、compileall、两次离线锁检查及三份锁比对均为 0。末次 git status --short --branch 仅列任务文件，git diff --check、暂存差异核对和相对组织主线的 gitleaks stdin --redact=100 均为 0。无依赖、许可或应用变化。后续审查、合并和同步以 PR 及运行日志为准。

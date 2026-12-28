@@ -97,6 +97,29 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(len(self.writes), 1)
         self.assertEqual(self.dest, NEW)
 
+    def test_complete_neutral_agent_report(self):
+        self.existing = [self.pr]
+        report = """## PR 审查报告 🔍
+
+以下要点可帮助进行代码审查：
+
+<table>
+<tr><td>⏱️&nbsp;<strong>预计审查工作量</strong>: 2 🔵🔵⚪⚪⚪</td></tr>
+<tr><td>🧪&nbsp;<strong>未找到相关测试</strong></td></tr>
+<tr><td>🔒&nbsp;<strong>未发现安全隐患</strong></td></tr>
+<tr><td>⚡&nbsp;<strong>未发现重大问题</strong></td></tr>
+</table>"""
+        for invalid in ("上次未发现重大问题，本次检查未完成", "不能确认未发现重大问题",
+                        "未发现重大问题\n执行失败", report + "\n失败",
+                        report.replace("未发现安全隐患", "检查中断")):
+            self.review.update(conclusion="neutral", output={"text": invalid})
+            with self.subTest(report=invalid), self.assertRaises(sync.SyncError):
+                self.run_sync()
+        self.assertFalse(self.writes)
+        self.review.update(conclusion="neutral", output={"text": report})
+        self.run_sync()
+        self.assertEqual(self.dest, NEW)
+
     def test_refuse_old_wrong_or_failed_reviews(self):
         self.existing = [self.pr]
         for changed in ({"app": {"id": 1}}, {"head_sha": OLD}, {"conclusion": "failure"},

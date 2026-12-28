@@ -83,6 +83,21 @@ def open_review():
     return pr["number"]
 
 
+def clean_neutral_report(text):
+    # Recognize only complete, known PR Agent reports. New formats need manual review.
+    report = text.strip()
+    if report == "未发现重大问题":
+        return True
+    return re.fullmatch(
+        r"## PR 审查报告 🔍\n\n以下要点可帮助进行代码审查：\n\n<table>\n"
+        r"<tr><td>⏱️&nbsp;<strong>预计审查工作量</strong>: [1-5] [🔵⚪]{5}</td></tr>\n"
+        r"<tr><td>🧪&nbsp;<strong>(?:未找到相关测试|找到相关测试)</strong></td></tr>\n"
+        r"<tr><td>🔒&nbsp;<strong>未发现安全隐患</strong></td></tr>\n"
+        r"<tr><td>⚡&nbsp;<strong>未发现重大问题</strong></td></tr>\n</table>",
+        report,
+    ) is not None
+
+
 def wait_for_review(number, source, target):
     print(f"Mirror review: https://github.com/{TARGET}/pull/{number}", flush=True)
     for attempt in range(36):
@@ -107,7 +122,7 @@ def wait_for_review(number, source, target):
         # The mirror App can issue a nonblocking report as neutral. Never accept an empty skip.
         report = review.get("output", {}).get("text") or ""
         require(conclusion == "success" or (
-            conclusion == "neutral" and "未发现重大问题" in report
+            conclusion == "neutral" and clean_neutral_report(report)
         ), "PR Agent did not issue a clear review")
         if pr["mergeable_state"] == "clean":
             print(f"Mirror review {conclusion}, branch protection clean.")

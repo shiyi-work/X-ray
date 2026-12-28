@@ -23,13 +23,17 @@ PERSONAL = "shiyi-log/X-ray"
 BASE = "xray-installer-0.0.22"
 
 
-def make_files():
+def make_files(root=None):
     manifest = json.dumps({"version": TAG[1:], "tag": TAG, "commit": SHA}).encode()
     packed = io.BytesIO()
     with tarfile.open(fileobj=packed, mode="w:gz") as archive:
         info = tarfile.TarInfo(BASE + "/release-manifest.json")
         info.size = len(manifest)
         archive.addfile(info, io.BytesIO(manifest))
+        if root:
+            for path in root.rglob("*"):
+                if path.is_file():
+                    archive.add(path, arcname=BASE + "/" + path.relative_to(root).as_posix())
     files = {BASE + ".tar.gz": packed.getvalue(), BASE + "-manifest.json": manifest}
     files["SHA256SUMS"] = b"".join(
         f"{hashlib.sha256(data).hexdigest()}  {name}\n".encode()
@@ -46,7 +50,8 @@ class ReleaseTests(unittest.TestCase):
         self.assets = {}
         self.writes = []
         self.main = SHA
-        self.latest = TAG
+        self.latest = {ORG: TAG, PERSONAL: TAG}
+        self.after_upload = None
         self.metadata = {
             ORG: {"id": 1503366856, "parent": {"id": 1389397460}, "fork": True},
             PERSONAL: {"id": 1389397460, "fork": False},
@@ -56,6 +61,7 @@ class ReleaseTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, {"GH_TOKEN": "org-test", "MIRROR_TOKEN": "mirror-test"}))
         self.enterContext(patch.object(release.GitHub, "api", autospec=True, side_effect=self.api))
         self.build = self.enterContext(patch.object(release, "build", return_value=self.files))
+        self.real_check_package = release.check_package
         self.check_package = self.enterContext(patch.object(release, "check_package"))
         self.local = self.enterContext(patch.object(release, "local_notes", return_value="release notes"))
 
@@ -76,7 +82,7 @@ class ReleaseTests(unittest.TestCase):
             if path.startswith("releases?"):
                 return [deepcopy(current)] if current else []
             if path == "releases/latest":
-                return {"tag_name": self.latest}
+                return {"tag_name": self.latest[name]}
             if path.startswith("releases/assets/"):
                 self.assertTrue(download)
                 return self.assets[name, int(path.rsplit("/", 1)[1])]
@@ -107,6 +113,8 @@ class ReleaseTests(unittest.TestCase):
                 }
                 current["assets"].append(asset)
                 self.assets[name, asset["id"]] = data
+                if self.after_upload and len(current["assets"]) == 3:
+                    self.after_upload()
                 return deepcopy(asset)
         if method == "PATCH" and path == "releases/1":
             self.assertTrue(current["draft"])
@@ -138,6 +146,34 @@ class ReleaseTests(unittest.TestCase):
             self.run_mode("plan")
         self.build.assert_not_called()
         self.assertFalse(self.writes)
+
+    def test_plan_rejects_manifest_only_source_draft_without_writing(self):
+        self.run_mode("publish")
+        self.published[ORG]["draft"] = True
+        self.check_package.side_effect = self.real_check_package
+        self.build.reset_mock()
+        self.writes.clear()
+        with self.assertRaisesRegex(release.Stop, "Missing installer files"):
+            self.run_mode("plan")
+        self.build.assert_not_called()
+        self.assertFalse(self.writes)
+
+    def test_plan_accepts_complete_source_draft_without_rebuilding(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(release, "ROOT", Path(temp)):
+            (Path(temp) / "installer").mkdir()
+            for filename in ("VERSION", "CHANGELOG.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "installer/README.md"):
+                (Path(temp) / filename).write_text("fixture")
+            self.build.return_value = make_files(Path(temp))
+            self.check_package.side_effect = self.real_check_package
+            self.run_mode("publish")
+            self.published[ORG]["draft"] = True
+            self.build.reset_mock()
+            self.check_package.reset_mock()
+            self.writes.clear()
+            self.assertEqual(release.run("plan", TAG, SHA), "Ready for publication")
+            self.check_package.assert_called_once()
+            self.build.assert_not_called()
+            self.assertFalse(self.writes)
 
     def test_invalid_inputs_stop_before_github(self):
         for tag, sha in [("../main", SHA), ("v01.0.0", SHA), (TAG, SHA[:7]), (TAG, SHA + "\n")]:
@@ -218,7 +254,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_history_repair_preserves_latest_and_does_not_repeat_uploads(self):
         self.run_mode("publish")
-        self.latest = "v0.0.23"
+        self.latest = {ORG: "v0.0.23", PERSONAL: "v0.0.23"}
         self.run_mode("mirror")
         target = self.published[PERSONAL]
         self.assertEqual(target["make_latest"], "false")
@@ -228,6 +264,37 @@ class ReleaseTests(unittest.TestCase):
         self.run_mode("mirror")
         self.assertEqual([m for _, m, _ in self.writes], ["POST", "PATCH"])
         self.build.assert_called_once()
+
+    def test_later_release_during_upload_prevents_latest_rollback(self):
+        self.run_mode("publish")
+        self.after_upload = lambda: self.latest.update({ORG: "v0.0.23", PERSONAL: "v0.0.23"})
+        self.run_mode("mirror")
+        self.assertEqual(self.published[PERSONAL]["make_latest"], "false")
+        self.assertFalse(self.published[PERSONAL]["draft"])
+
+    def test_current_release_is_still_marked_latest(self):
+        self.run_mode("publish")
+        self.run_mode("mirror")
+        self.assertEqual(self.published[PERSONAL]["make_latest"], "true")
+
+    def test_existing_release_with_stale_mirror_latest_fails_without_writes(self):
+        self.run_mode("publish")
+        self.run_mode("mirror")
+        self.latest[PERSONAL] = "v0.0.21"
+        self.writes.clear()
+        for mode in ["plan", "mirror"]:
+            with self.subTest(mode=mode), self.assertRaisesRegex(release.Stop, "Latest release mismatch"):
+                self.run_mode(mode)
+        self.assertFalse(self.writes)
+
+    def test_historical_release_with_matching_newer_latest_is_verified(self):
+        self.run_mode("publish")
+        self.run_mode("mirror")
+        self.latest = {ORG: "v0.0.23", PERSONAL: "v0.0.23"}
+        self.writes.clear()
+        for mode in ["plan", "mirror"]:
+            self.assertEqual(release.run(mode, TAG, SHA), "Both releases verified")
+        self.assertFalse(self.writes)
 
     def test_draft_attachment_conflict_never_publishes(self):
         self.run_mode("publish")
