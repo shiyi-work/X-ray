@@ -227,6 +227,12 @@ def metadata(release):
     return {key: release[key] for key in FIELDS}
 
 
+def asset_snapshot(release):
+    # Download counters may change during verification. IDs and digests must not.
+    keys = ("id", "name", "size", "digest", "content_type", "label", "state")
+    return sorted(tuple(asset[key] for key in keys) for asset in release["assets"])
+
+
 def deliver(gh, current, spec, files, tag, sha, oid, before_publish):
     if current is None:
         current = gh.api("releases", "POST", {**spec, "draft": True, "make_latest": "false"})
@@ -244,6 +250,11 @@ def deliver(gh, current, spec, files, tag, sha, oid, before_publish):
     require(gh.tag(tag, sha) == oid, "Tag changed during upload.")
     # Decide Latest only after the final checks, under the workflow's cross-tag lock.
     latest = before_publish()
+    # The source recheck may have taken several downloads. Re-read the draft
+    # immediately before publishing and reject any intervening edits.
+    final = gh.api(path)
+    require(final["draft"] and metadata(final) == spec and asset_snapshot(final) == asset_snapshot(draft),
+            "Draft changed during verification.")
     gh.api(path, "PATCH", {"draft": False, "make_latest": "true" if latest else "false"})
     published = gh.api(path)
     require(not published["draft"] and metadata(published) == spec

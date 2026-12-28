@@ -409,6 +409,36 @@ class ReleaseTests(unittest.TestCase):
             self.run_mode("publish")
         self.assertFalse(self.writes)
 
+    def test_mirror_rechecks_draft_after_slow_source_verification(self):
+        self.run_mode("publish")
+        self.writes.clear()
+        original = release.download
+
+        def concurrent_change(gh, snapshot, tag, sha):
+            files = original(gh, snapshot, tag, sha)
+            if gh.repo == ORG and PERSONAL in self.published:
+                self.published[PERSONAL]["body"] = "concurrent edit"
+            return files
+
+        with patch.object(release, "download", concurrent_change), self.assertRaises(release.Stop):
+            self.run_mode("mirror")
+        self.assertTrue(self.published[PERSONAL]["draft"])
+        self.assertFalse(any(method == "PATCH" for _, method, _ in self.writes))
+
+    def test_conflicting_asset_during_upload_leaves_draft(self):
+        self.run_mode("publish")
+        self.writes.clear()
+
+        def replace_attachment():
+            self.assets[PERSONAL, 3] = b"other"
+            self.published[PERSONAL]["assets"][2].update(size=5, digest="sha256:" + release.digest(b"other"))
+
+        self.after_upload = replace_attachment
+        with self.assertRaises(release.Stop):
+            self.run_mode("mirror")
+        self.assertTrue(self.published[PERSONAL]["draft"])
+        self.assertFalse(any(method == "PATCH" for _, method, _ in self.writes))
+
 
 class ClientTests(unittest.TestCase):
     def test_only_retry_reads(self):

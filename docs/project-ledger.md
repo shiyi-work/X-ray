@@ -9952,3 +9952,8 @@ sh "$d/run" "$d/test_nine.py" tests/recovery/test_revocation_never_reactivates.p
 
 - 上轮提交推送为 0。b694414 独立复核及两项 CI 通过，v0.0.22 真实只读 plan 为 0。依 PR Agent 两条意见补充测试和运行说明。分支刚更新时有限刷新镜像 PR，旧 PR 已关闭时重新查找，只接受与锁定提交相符的审核。预检及镜像发布前复核个人 Latest，独自领先时停止，落后可追平，补发历史版不改变最新指向。
 - 新增回归前同步和发布 unittest 分别为 1，首次修正后发布模拟数据存在独立领先，返回 1。统一正常递增测试的初始版本后，临时 Python 3.13 下同步 15 项和发布 35 项 unittest、模拟 Actions 的 pytest 89 项及 CI 范围 pytest 111 项均为 0。git status --short --branch 仅本任务文件，actionlint、源码边界、验收矩阵、隔离编译、两次离线锁、锁文件差异、git diff --check 及全 PR 差异脱敏扫描均为 0。回退和未验证范围不变。
+
+### 2026-12-29T00:35:37+08:00 · X-ray V2.0 / 07 合并门禁与草稿的最后核查
+
+- 上轮 git commit 和 push 为 0。独立复审通过。PR Agent 对 65e1feb 给出阻断，未新增行内意见，报告提及草稿并发变更和 CI 检查匹配。读回组织规则 30718586，集成 15368 严格要求 Python source 和 Vue source，已在组织端跨仓 PR 运行 52337898952 确认两项均触发，Python 检出 58ef0727cddc2eb43e5ba2b73191fd532e114694 并通过 111 项。新增检查名、组织身份和失败传播契约。
+- 模拟回读组织附件期间个人草稿被改写，首次 pytest 1 失败、91 通过（1）。最终发布前增加草稿状态、正文及附件 ID 与摘要的二次快照核对。模拟 Actions 的 pytest 92 项、CI 清单 114 项、actionlint、边界、验收矩阵、编译、离线锁与锁文件比对、git diff --check 和全 PR 脱敏检查均为 0。git status --short --branch 仅本任务变更。无应用、依赖或许可变化，生产、真实 App 写入和新发版未执行。

@@ -233,3 +233,15 @@ def test_no_mirror_or_release_credentials_in_source_jobs():
     assert "test_sync_main.py" in source and "test_release_github.py" in source
     for key in ("verify", "frontend"):
         assert "github.repository == 'shiyi-work/X-ray'" in _ci_workflow()["jobs"][key]["if"]
+
+
+def test_required_source_checks_match_the_organization_main_ruleset():
+    jobs = _ci_workflow()["jobs"]
+    assert {job["name"] for job in jobs.values()} == {"Python source", "Vue source"}
+    for job in jobs.values():
+        # pull_request belongs to the base repository, including cross-fork PRs.
+        assert job["if"] == (
+            "github.repository == 'shiyi-work/X-ray' && github.repository_id == '1503366856'"
+        )
+        assert "continue-on-error" not in job
+        assert all("continue-on-error" not in step for step in job["steps"])
